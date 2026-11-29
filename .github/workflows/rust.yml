@@ -16,7 +16,7 @@ concurrency:
 jobs:
   strict-rust:
     name: Strict Rust and source policy
-    uses: codeandsolder/rust-skills2/.github/workflows/strict-rust.yml@40957f5ccb3ac902243a2f57383ece74ae38edec # main
+    uses: codeandsolder/rust-skills2/.github/workflows/strict-rust.yml@65ee1e047537ef41d476e08d97feb8b631e951fa # main
     with:
       cargo-args: --locked --workspace --all-targets --all-features
 
