@@ -35,3 +35,13 @@ jobs:
       rust-components: "miri rust-src"
       rustflags: ""
       command: cargo +nightly-2026-11-19 miri test --locked --lib --no-default-features cubemap::test::memory_
+
+  merge-gate:
+    name: Planetmap Rust merge gate
+    needs: [strict-rust, tests, miri]
+    if: ${{ always() }}
+    uses: codeandsolder/ci-workflows/.github/workflows/merge-gate.yml@e729629bbe50587a859aecc7da8d606878490e88 # main
+    with:
+      needs-json: ${{ toJSON(needs) }}
+      expected-results: |
+        [["strict-rust","success"],["tests","success"],["miri","success"]]
