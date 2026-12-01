@@ -317,7 +317,11 @@ impl Manager {
         self.pending_slot(allocation)?;
         let chunk = self.chunks.remove(allocation.slot as usize).chunk;
         let previous = self.index.remove(&chunk);
-        debug_assert_eq!(previous, Some(allocation.slot));
+        debug_assert_eq!(
+            previous,
+            Some(allocation.slot),
+            "cancelled chunk index must match its allocation"
+        );
         Ok(chunk)
     }
 
@@ -668,17 +672,17 @@ mod test {
         let refine =
             |face| move |chunk: &Chunk| chunk.depth() == 0 && chunk.coords().face() == face;
         manager.update(refine(Face::Px), &mut transfer, None, |slot, chunk| {
-            evicted.push((slot, chunk))
+            evicted.push((slot, chunk));
         });
         assert!(evicted.is_empty(), "empty cache cannot evict");
         let mut owners = std::collections::HashMap::new();
-        for chunk in transfer.drain(..) {
+        for &chunk in &transfer {
             let allocation = manager.allocate(chunk).expect("initial free slot");
             manager.release(allocation).expect("initial ready chunk");
             owners.insert(allocation.slot(), chunk);
         }
         manager.update(refine(Face::Nx), &mut transfer, None, |slot, chunk| {
-            evicted.push((slot, chunk))
+            evicted.push((slot, chunk));
         });
         assert_eq!(
             evicted.len(),
