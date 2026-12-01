@@ -32,6 +32,7 @@ fn cache(c: &mut Criterion) {
         planetmap::cache::viewpoint_refinement(&[na::Point3::from(na::Vector3::z())]),
         &mut transfers,
         None,
+        |_, _| {},
     );
     resolve_transfers(&mut mgr, &transfers);
     c.bench_function("best-case update", move |b| {
@@ -41,6 +42,7 @@ fn cache(c: &mut Criterion) {
                 planetmap::cache::viewpoint_refinement(&[na::Point3::from(na::Vector3::z())]),
                 &mut transfers,
                 None,
+                |_, _| {},
             )
         });
     });
@@ -50,6 +52,7 @@ fn cache(c: &mut Criterion) {
         planetmap::cache::viewpoint_refinement(&[na::Point3::from(na::Vector3::z())]),
         &mut transfers,
         None,
+        |_, _| {},
     );
     resolve_transfers(&mut mgr, &transfers);
     let diagonal1 = na::Point3::from(-na::Vector3::new(1.0, 1.0, 1.0).normalize());
@@ -62,12 +65,14 @@ fn cache(c: &mut Criterion) {
                     planetmap::cache::viewpoint_refinement(&[diagonal1]),
                     &mut transfers,
                     None,
+                    |_, _| {},
                 );
             } else {
                 mgr.update(
                     planetmap::cache::viewpoint_refinement(&[diagonal2]),
                     &mut transfers,
                     None,
+                    |_, _| {},
                 );
             }
             resolve_transfers(&mut mgr, &transfers);
