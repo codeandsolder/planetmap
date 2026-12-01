@@ -211,11 +211,16 @@ impl Manager {
     /// ordered by increasing depth so coarse coverage can load first. The
     /// optional visited list includes all selected chunks, including ready
     /// and pending ones, in traversal order, without duplicates.
+    /// The eviction callback receives each removed ready slot and its
+    /// previous chunk owner before that physical slot can be allocated
+    /// again. Release any associated payload in the callback; pending
+    /// allocations are revoked only by explicit cancellation.
     pub fn update(
         &mut self,
         refine: impl Fn(&Chunk) -> bool,
         transfer: &mut Vec<Chunk>,
         mut visited: Option<&mut Vec<Chunk>>,
+        mut on_evict: impl FnMut(u32, Chunk),
     ) {
         transfer.clear();
         if let Some(list) = visited.as_deref_mut() {
@@ -243,7 +248,15 @@ impl Manager {
                 continue;
             }
             let old = self.chunks.remove(idx);
-            self.index.remove(&old.chunk);
+            let slot = self.index.remove(&old.chunk);
+            debug_assert_eq!(
+                slot.map(|slot| slot as usize),
+                Some(idx),
+                "evicted slot index must match its chunk"
+            );
+            if let Some(slot) = slot {
+                on_evict(slot, old.chunk);
+            }
             available += 1;
         }
         transfer.truncate(available);
@@ -647,18 +660,77 @@ mod test {
     }
 
     #[test]
+    fn ready_slot_evictions_report_exact_previous_owners() {
+        let config = Config::new(1, 1).expect("valid depth");
+        let mut manager = Manager::new(10, config).expect("six roots plus four children");
+        let mut transfer = Vec::new();
+        let mut evicted = Vec::new();
+        let refine =
+            |face| move |chunk: &Chunk| chunk.depth() == 0 && chunk.coords().face() == face;
+        manager.update(refine(Face::Px), &mut transfer, None, |slot, chunk| {
+            evicted.push((slot, chunk))
+        });
+        assert!(evicted.is_empty(), "empty cache cannot evict");
+        let mut owners = std::collections::HashMap::new();
+        for chunk in transfer.drain(..) {
+            let allocation = manager.allocate(chunk).expect("initial free slot");
+            manager.release(allocation).expect("initial ready chunk");
+            owners.insert(allocation.slot(), chunk);
+        }
+        manager.update(refine(Face::Nx), &mut transfer, None, |slot, chunk| {
+            evicted.push((slot, chunk))
+        });
+        assert_eq!(
+            evicted.len(),
+            4,
+            "all previous refined children must be evicted"
+        );
+        assert_eq!(transfer.len(), 4, "new children have reusable slots");
+        for (slot, chunk) in evicted {
+            assert_eq!(
+                owners.remove(&slot),
+                Some(chunk),
+                "exact prior physical slot owner"
+            );
+            assert_eq!(chunk.depth(), 1, "roots never evicted");
+            assert_eq!(
+                chunk.coords().face(),
+                Face::Px,
+                "only departed children evicted"
+            );
+        }
+        for chunk in transfer {
+            let allocation = manager.allocate(chunk).expect("recycle evicted slot");
+            assert!(
+                !owners.contains_key(&allocation.slot()),
+                "no retained payload may occupy reused slot"
+            );
+        }
+    }
+
+    #[test]
     fn constrained_cache_loads_all_roots_before_descendants() {
         let mut manager = Manager::new(6, Config::new(8, 1).unwrap()).unwrap();
         let mut transfer = Vec::new();
         let viewpoint = na::Point3::new(1.0, 0.0, 0.0);
-        manager.update(viewpoint_refinement(&[viewpoint]), &mut transfer, None);
+        manager.update(
+            viewpoint_refinement(&[viewpoint]),
+            &mut transfer,
+            None,
+            |_, _| {},
+        );
         assert_eq!(transfer.len(), 6);
         assert!(transfer.iter().all(|chunk| chunk.depth() == 0));
         for chunk in transfer.drain(..) {
             let allocation = manager.allocate(chunk).unwrap();
             manager.release(allocation).unwrap();
         }
-        manager.update(viewpoint_refinement(&[viewpoint]), &mut transfer, None);
+        manager.update(
+            viewpoint_refinement(&[viewpoint]),
+            &mut transfer,
+            None,
+            |_, _| {},
+        );
         assert_eq!(manager.renderable().len(), 6);
     }
 
@@ -682,6 +754,7 @@ mod test {
             viewpoint_refinement(&[east]),
             &mut transfer,
             Some(&mut visited),
+            |_, _| {},
         );
         assert!(!transfer.is_empty());
         assert!(transfer.iter().all(|chunk| visited.contains(chunk)));
@@ -695,6 +768,7 @@ mod test {
             viewpoint_refinement(&[west]),
             &mut transfer,
             Some(&mut visited),
+            |_, _| {},
         );
         assert!(
             !visited.contains(&pending),
@@ -705,6 +779,7 @@ mod test {
             viewpoint_refinement(&[east]),
             &mut transfer,
             Some(&mut visited),
+            |_, _| {},
         );
         assert!(
             transfer.contains(&pending),
@@ -733,6 +808,7 @@ mod test {
             viewpoint_refinement(&[viewpoint]),
             &mut transfer,
             Some(&mut visited),
+            |_, _| {},
         );
         let pending = *transfer.iter().find(|c| c.depth() == 1).unwrap();
         let slot = mgr.allocate(pending).unwrap();
@@ -741,6 +817,7 @@ mod test {
             viewpoint_refinement(&[viewpoint]),
             &mut transfer,
             Some(&mut visited),
+            |_, _| {},
         );
         assert!(transfer.contains(&pending));
         assert!(
@@ -762,6 +839,7 @@ mod test {
             viewpoint_refinement(&[na::Point3::from(na::Vector3::z())]),
             &mut transfers,
             None,
+            |_, _| {},
         );
         assert_eq!(mgr.renderable().len(), 0);
         for &transfer in &transfers {
@@ -772,6 +850,7 @@ mod test {
             viewpoint_refinement(&[na::Point3::from(na::Vector3::z())]),
             &mut transfers,
             None,
+            |_, _| {},
         );
         assert_eq!(transfers.len(), 0);
         assert_ne!(mgr.renderable().len(), 0);
@@ -811,6 +890,7 @@ mod test {
                     viewpoint_refinement(viewpoints),
                     &mut transfers,
                     Some(&mut visited),
+                    |_, _| {},
                 );
                 assert_eq!(visited.len(), needed);
                 assert_eq!(transfers.len(), needed);
@@ -825,7 +905,12 @@ mod test {
             Manager::new(2048, Config::default()).expect("valid test cache configuration");
         let viewpoint = na::Point3::from(na::Vector3::new(1.0, 1.0, 1.0).normalize());
         let mut transfers = Vec::new();
-        mgr.update(viewpoint_refinement(&[viewpoint]), &mut transfers, None);
+        mgr.update(
+            viewpoint_refinement(&[viewpoint]),
+            &mut transfers,
+            None,
+            |_, _| {},
+        );
         assert_eq!(mgr.renderable().len(), 0);
         // Get +X to `LoD` 1, +Y to `LoD` 0
         for &chunk in &[
@@ -843,7 +928,12 @@ mod test {
 
         // Validate output
         let mut transfers = Vec::new();
-        mgr.update(viewpoint_refinement(&[viewpoint]), &mut transfers, None);
+        mgr.update(
+            viewpoint_refinement(&[viewpoint]),
+            &mut transfers,
+            None,
+            |_, _| {},
+        );
         assert_eq!(mgr.renderable().len(), 5);
         use std::collections::HashMap;
         let neighbors = mgr
@@ -871,7 +961,12 @@ mod test {
             Manager::new(2048, Config::default()).expect("valid test cache configuration");
         let viewpoint = na::Point3::from(na::Vector3::new(0.0, 1.0, 0.0));
         let mut transfers = Vec::new();
-        mgr.update(viewpoint_refinement(&[viewpoint]), &mut transfers, None);
+        mgr.update(
+            viewpoint_refinement(&[viewpoint]),
+            &mut transfers,
+            None,
+            |_, _| {},
+        );
         let expected = transfers.len();
         const BATCH_SIZE: usize = 17;
         let mut actual = 0;
@@ -882,7 +977,12 @@ mod test {
                 mgr.release(slot).unwrap();
             }
             transfers.clear();
-            mgr.update(viewpoint_refinement(&[viewpoint]), &mut transfers, None);
+            mgr.update(
+                viewpoint_refinement(&[viewpoint]),
+                &mut transfers,
+                None,
+                |_, _| {},
+            );
             assert_eq!(transfers.len(), expected - actual);
         }
     }
@@ -904,7 +1004,12 @@ mod test {
             na::Point3::new(-0.75, 0.5, -1.0),
         ];
         let mut transfers = Vec::new();
-        manager.update(viewpoint_refinement(&viewpoints), &mut transfers, None);
+        manager.update(
+            viewpoint_refinement(&viewpoints),
+            &mut transfers,
+            None,
+            |_, _| {},
+        );
         // Fully resolve coarse levels, with only selected complete groups of
         // deeper children. This models partial splits and asymmetric streaming.
         for chunk in transfers {
@@ -916,7 +1021,12 @@ mod test {
                 manager.release(slot).unwrap();
             }
         }
-        manager.update(viewpoint_refinement(&viewpoints), &mut Vec::new(), None);
+        manager.update(
+            viewpoint_refinement(&viewpoints),
+            &mut Vec::new(),
+            None,
+            |_, _| {},
+        );
         let rendered = manager.renderable();
         assert!(!rendered.is_empty());
         let visible: HashSet<_> = rendered.iter().map(|entry| entry.chunk).collect();
@@ -961,7 +1071,12 @@ mod test {
         let mut transfers = Vec::new();
         for frame in 0..120 {
             let viewpoint = viewpoints[(frame / 10) % viewpoints.len()];
-            manager.update(viewpoint_refinement(&[viewpoint]), &mut transfers, None);
+            manager.update(
+                viewpoint_refinement(&[viewpoint]),
+                &mut transfers,
+                None,
+                |_, _| {},
+            );
             for (idx, &chunk) in transfers.iter().enumerate() {
                 if chunk.depth() == 0 || idx % 3 == frame % 3 {
                     if let Some(slot) = manager.allocate(chunk) {
@@ -969,7 +1084,12 @@ mod test {
                     }
                 }
             }
-            manager.update(viewpoint_refinement(&[viewpoint]), &mut transfers, None);
+            manager.update(
+                viewpoint_refinement(&[viewpoint]),
+                &mut transfers,
+                None,
+                |_, _| {},
+            );
             let visible: HashSet<_> = manager
                 .renderable()
                 .iter()
@@ -1005,7 +1125,7 @@ mod test {
         let mut manager = Manager::new(needed, config).unwrap();
         let mut transfers = Vec::new();
         let mut visited = Vec::new();
-        manager.update(refine, &mut transfers, Some(&mut visited));
+        manager.update(refine, &mut transfers, Some(&mut visited), |_, _| {});
         assert_eq!(visited.len(), needed);
         assert_eq!(transfers.len(), needed);
         assert!(visited.contains(&target));
@@ -1013,7 +1133,7 @@ mod test {
             let allocation = manager.allocate(chunk).unwrap();
             manager.release(allocation).unwrap();
         }
-        manager.update(refine, &mut transfers, Some(&mut visited));
+        manager.update(refine, &mut transfers, Some(&mut visited), |_, _| {});
         assert!(transfers.is_empty());
         assert!(manager.renderable().iter().any(|tile| tile.chunk == target));
         assert_eq!(manager.renderable().len(), 6 + 3 * 5);
