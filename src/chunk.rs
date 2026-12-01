@@ -292,7 +292,7 @@ mod test {
                         for direction in chunk.samples::<f64>(9) {
                             assert!(
                                 (direction.into_inner() - center).norm()
-                                    <= radius + 64.0 * f64::EPSILON
+                                    <= 64.0f64.mul_add(f64::EPSILON, radius)
                             );
                         }
                     }
@@ -351,9 +351,9 @@ mod test {
         // Every chunk is its neighbor's neighbor
         // Depth 2 to ensure we get all the interesting cases
         for grandparent in Face::iter().map(Chunk::root) {
-            for parent in grandparent.children().unwrap().iter() {
-                for chunk in parent.children().unwrap().iter() {
-                    for &neighbor in chunk.neighbors().iter() {
+            for parent in &grandparent.children().unwrap() {
+                for chunk in &parent.children().unwrap() {
+                    for &neighbor in &chunk.neighbors() {
                         assert!(neighbor.neighbors().iter().any(|x| x == chunk));
                     }
                 }
@@ -364,9 +364,9 @@ mod test {
     #[test]
     fn parents() {
         for grandparent in Face::iter().map(Chunk::root) {
-            for &parent in grandparent.children().unwrap().iter() {
+            for &parent in &grandparent.children().unwrap() {
                 assert_eq!(parent.parent(), Some(grandparent));
-                for chunk in parent.children().unwrap().iter() {
+                for chunk in &parent.children().unwrap() {
                     assert_eq!(chunk.parent(), Some(parent));
                 }
             }
@@ -473,9 +473,7 @@ mod test {
         for coords in chunk.samples_ps(Fallback::new(), 5) {
             let [x, y, z] = coords.map(<[f32; <Fallback as Simd>::f32s::LEN]>::from);
             for i in 0..<Fallback as Simd>::f32s::LEN {
-                let reference = if let Some(v) = samples.next() {
-                    v
-                } else {
+                let Some(reference) = samples.next() else {
                     break;
                 };
                 assert_relative_eq!(x[i], reference.x, epsilon = 1e-4);

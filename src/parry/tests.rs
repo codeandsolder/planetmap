@@ -13,7 +13,7 @@ use parry3d_f64::math::{Pose, Real, Vec2, Vector};
 use parry3d_f64::query::{
     ClosestPoints, Contact, ContactManifold, DefaultQueryDispatcher, NonlinearRigidMotion,
     PersistentQueryDispatcher, PointQuery, QueryDispatcher, Ray, RayCast, RayIntersection,
-    ShapeCastHit, ShapeCastOptions, ShapeCastStatus,
+    ShapeCastHit, ShapeCastOptions, ShapeCastStatus, Unsupported,
 };
 use parry3d_f64::shape::{HalfSpace, Shape};
 use std::sync::Arc;
@@ -22,7 +22,7 @@ use std::sync::atomic::Ordering as AtomicOrdering;
 use approx::{assert_abs_diff_eq, assert_relative_eq};
 use parry3d_f64::{
     math::Rotation,
-    shape::{Ball, Cuboid, TriMesh},
+    shape::{Ball, Cuboid, TriMesh, Triangle},
 };
 
 use crate::cubemap::{Edge, Face};
@@ -71,7 +71,7 @@ impl Terrain for ProjectionTerrain {
                 .wrapping_mul(7)
                 .wrapping_add(coords.x().wrapping_mul(13))
                 .wrapping_add(coords.y().wrapping_mul(17));
-            (hash % 6) as f32 - 1.0
+            [-1.0, 0.0, 1.0, 2.0, 3.0, 4.0][(hash % 6) as usize]
         } else if self.peak == Some(*coords) {
             5.0
         } else {
@@ -210,13 +210,17 @@ fn solid_classification_matches_exhaustive_radial_mesh() {
             let mut seed = 0x4141_0505_c3f0_0155_u64;
             let mut next = || {
                 seed = seed
-                    .wrapping_mul(6364136223846793005)
-                    .wrapping_add(1442695040888963407);
-                ((seed >> 32) as u32) as f64 / f64::from(u32::MAX)
+                    .wrapping_mul(6_364_136_223_846_793_005)
+                    .wrapping_add(1_442_695_040_888_963_407);
+                f64::from((seed >> 32) as u32) / f64::from(u32::MAX)
             };
             for index in 0..144 {
-                let axis = Vector::new(next() * 2.0 - 1.0, next() * 2.0 - 1.0, next() * 2.0 - 1.0)
-                    .normalize();
+                let axis = Vector::new(
+                    f64::mul_add(next(), 2.0, -1.0),
+                    f64::mul_add(next(), 2.0, -1.0),
+                    f64::mul_add(next(), 2.0, -1.0),
+                )
+                .normalize();
                 let ray = Ray {
                     origin: Vector::ZERO,
                     dir: axis,
@@ -379,6 +383,7 @@ fn contained_point_feature_keeps_winning_chunk_live_after_ray_classification() {
         data.coords, winner,
         "subshape ID must remain attached to the winning chunk"
     );
+    drop(cache);
 }
 
 #[test]
@@ -543,7 +548,12 @@ fn projection_region_distance_bounds_enclose_sampled_triangle_interiors() {
     ];
     for face in Face::iter() {
         for resolution in [1, 2, 3, 4] {
-            for (min_h, max_h) in [(-9.0, -2.0), (-9.0, 15.0), (0.0, 10.0), (10.0, 10.0)] {
+            for (min_h, max_h) in [
+                (-9.0_f32, -2.0_f32),
+                (-9.0, 15.0),
+                (0.0, 10.0),
+                (10.0, 10.0),
+            ] {
                 for (x0, x1, y0, y1) in [
                     (0, resolution, 0, resolution),
                     (0, 1, 0, 1),
@@ -557,9 +567,9 @@ fn projection_region_distance_bounds_enclose_sampled_triangle_interiors() {
                             let samples: Vec<_> = (0..9)
                                 .map(|i| {
                                     if (i + x + 2 * y + u32::from(face as u8)) % 3 == 0 {
-                                        min_h as f32
+                                        min_h
                                     } else {
-                                        max_h as f32
+                                        max_h
                                     }
                                 })
                                 .collect();
@@ -589,8 +599,8 @@ fn projection_region_distance_bounds_enclose_sampled_triangle_interiors() {
                                 query_axis: axis,
                                 query_radius,
                                 planet_radius: 10.0,
-                                min_height: min_h,
-                                max_height: max_h,
+                                min_height: f64::from(min_h),
+                                max_height: f64::from(max_h),
                             };
                             let region = RankedRegion::projection(
                                 FaceRegion::new(resolution, face, x0, x1, y0, y1),
@@ -686,14 +696,18 @@ fn projection_matches_exhaustive_mesh_at_boundaries_and_varied_radii() {
     let mut state = 0x00c0_ffee_5eed_1234_u64;
     let mut next = || {
         state = state
-            .wrapping_mul(6364136223846793005)
-            .wrapping_add(1442695040888963407);
-        ((state >> 32) as u32) as f64 / f64::from(u32::MAX)
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        f64::from((state >> 32) as u32) / f64::from(u32::MAX)
     };
     for _ in 0..128 {
-        let axis =
-            Vector::new(next() * 2.0 - 1.0, next() * 2.0 - 1.0, next() * 2.0 - 1.0).normalize();
-        points.push(axis * (2.0 + next() * 20.0));
+        let axis = Vector::new(
+            f64::mul_add(next(), 2.0, -1.0),
+            f64::mul_add(next(), 2.0, -1.0),
+            f64::mul_add(next(), 2.0, -1.0),
+        )
+        .normalize();
+        points.push(axis * f64::mul_add(next(), 20.0, 2.0));
     }
     for (index, point) in points.into_iter().enumerate() {
         let (expected_dist2, _, _) = brute_force_projection(&planet, point);
@@ -815,6 +829,7 @@ fn large_projection_grids_do_not_allocate_persistent_meshes() {
         data.projection_vertices.get().is_none(),
         "large tile geometry must be transient"
     );
+    drop(cache);
 }
 
 #[test]
@@ -928,7 +943,7 @@ fn first_collision_query_does_not_build_whole_chunk_mesh() {
         "the cold query must still emit the actual surface triangle"
     );
     let cache = planet.cache.lock().unwrap();
-    for (_, data) in cache.slots.iter() {
+    for (_, data) in &cache.slots {
         assert!(
             data.quad_bounds.get().is_none(),
             "single cold query should not build all quad bounding boxes"
@@ -952,6 +967,7 @@ fn first_collision_query_does_not_build_whole_chunk_mesh() {
             .any(|(_, data)| data.quad_bounds.get().is_some()),
         "reused chunks must graduate to the existing warm index"
     );
+    drop(cache);
 }
 
 #[test]
@@ -961,8 +977,8 @@ fn sparse_region_bounds_cover_every_displaced_sample_in_nonuniform_terrain() {
     let mut seed = 0xa69e_3d94_1718_31c5_u64;
     let mut next = || {
         seed = seed
-            .wrapping_mul(6364136223846793005)
-            .wrapping_add(1442695040888963407);
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
         (seed >> 32) as u32
     };
     for (radius, radius_f32) in [(10.0, 10.0_f32), (6_371_000.0, 6_371_000.0_f32)] {
@@ -1309,9 +1325,9 @@ fn broadphase_covers_randomly_oriented_boxes_and_variable_heights() {
     let mut rng = 0x9173_14bd_61cc_493f_u64;
     let mut rand = || {
         rng = rng
-            .wrapping_mul(6364136223846793005)
-            .wrapping_add(1442695040888963407);
-        ((rng >> 32) as u32) as f64 / f64::from(u32::MAX)
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        f64::from((rng >> 32) as u32) / f64::from(u32::MAX)
     };
     for resolution in [1, 2, 3, 4] {
         let source = Arc::new(ProjectionTerrain {
@@ -1336,9 +1352,9 @@ fn broadphase_covers_randomly_oriented_boxes_and_variable_heights() {
         }
         for case in 0..192 {
             let center = Vector::new(
-                rand() * 28.0 - 14.0,
-                rand() * 28.0 - 14.0,
-                rand() * 28.0 - 14.0,
+                f64::mul_add(rand(), 28.0, -14.0),
+                f64::mul_add(rand(), 28.0, -14.0),
+                f64::mul_add(rand(), 28.0, -14.0),
             );
             let magnitude = if case % 4 == 0 {
                 0.05
@@ -1563,10 +1579,9 @@ fn brute_force_planet_pair(
             if let Some(c) = dispatcher
                 .contact(pos12, first_triangle, second_triangle, prediction)
                 .unwrap()
+                && contact.is_none_or(|best| c.dist < best.dist)
             {
-                if contact.is_none_or(|best| c.dist < best.dist) {
-                    contact = Some(c);
-                }
+                contact = Some(c);
             }
             intersects |= dispatcher
                 .intersection_test(pos12, first_triangle, second_triangle)
@@ -1795,60 +1810,64 @@ fn planetary_radius_pair_queries_prune_global_cross_face_regions() {
     }
 }
 
-#[test]
-fn pair_region_bounds_enclose_every_triangle_in_variable_height_terrain() {
-    struct VaryingTerrain {
-        low: f32,
-        high: f32,
+struct VaryingTerrain {
+    low: f32,
+    high: f32,
+}
+impl Terrain for VaryingTerrain {
+    fn sample(&self, at: &Coords, out: &mut [f32]) {
+        let values = [self.low, self.low * 0.5, 0.0, self.high * 0.5, self.high];
+        let mut hash = (at.face() as u32)
+            .wrapping_mul(17)
+            .wrapping_add(at.x().wrapping_mul(7))
+            .wrapping_add(at.y().wrapping_mul(11));
+        for sample in out {
+            *sample = values[(hash % 5) as usize];
+            hash = hash.wrapping_add(23);
+        }
     }
-    impl Terrain for VaryingTerrain {
-        fn sample(&self, at: &Coords, out: &mut [f32]) {
-            let values = [self.low, self.low * 0.5, 0.0, self.high * 0.5, self.high];
-            for (index, sample) in out.iter_mut().enumerate() {
-                let hash = (at.face() as u32)
-                    .wrapping_mul(17)
-                    .wrapping_add(at.x().wrapping_mul(7))
-                    .wrapping_add(at.y().wrapping_mul(11))
-                    .wrapping_add(u32::try_from(index).unwrap().wrapping_mul(23));
-                *sample = values[(hash % 5) as usize];
+    fn face_resolution(&self) -> u32 {
+        2
+    }
+    fn chunk_resolution(&self) -> u32 {
+        3
+    }
+    fn min_height(&self) -> f32 {
+        self.low
+    }
+    fn max_height(&self) -> f32 {
+        self.high
+    }
+}
+
+type TileTriangles = (Coords, Vec<Triangle>);
+
+fn pair_tile_mesh(planet: &Planet) -> Option<Vec<TileTriangles>> {
+    let mut tiles = Vec::new();
+    for face in Face::iter() {
+        for y in 0..2 {
+            for x in 0..2 {
+                let coords = Coords::new(2, face, x, y)?;
+                let patch = Patch::new(&coords);
+                let samples = planet.sample(&coords);
+                let tris: Vec<_> = patch
+                    .triangles(planet.radius, 3, &samples)
+                    .map(|(_, triangle)| triangle)
+                    .collect();
+                tiles.push((coords, tris));
             }
         }
-        fn face_resolution(&self) -> u32 {
-            2
-        }
-        fn chunk_resolution(&self) -> u32 {
-            3
-        }
-        fn min_height(&self) -> f32 {
-            self.low
-        }
-        fn max_height(&self) -> f32 {
-            self.high
-        }
     }
-    let first = Planet::new(
-        Arc::new(VaryingTerrain {
-            low: -9.0,
-            high: 4.0,
-        }),
-        1,
-        10.0,
-    )
-    .unwrap();
-    let second = Planet::new(
-        Arc::new(VaryingTerrain {
-            low: -6.0,
-            high: 5.0,
-        }),
-        1,
-        7.0,
-    )
-    .unwrap();
-    let poses = [
-        Pose::translation(17.5, 1.3, -2.0),
-        Pose::translation(9.0, 8.5, 0.2)
-            * Pose::from_rotation(Rotation::from_axis_angle(Vector::Y, 0.43)),
-    ];
+    Some(tiles)
+}
+
+fn verify_pair_region_support(
+    first: &Planet,
+    second: &Planet,
+    pose: Pose,
+    first_tiles: &[TileTriangles],
+    second_tiles: &[TileTriangles],
+) {
     let directions = [
         Vector::X,
         Vector::Y,
@@ -1856,29 +1875,9 @@ fn pair_region_bounds_enclose_every_triangle_in_variable_height_terrain() {
         Vector::new(1.0, 1.0, 0.0).normalize(),
         Vector::new(-0.3, 0.5, -0.8).normalize(),
     ];
-    let tile_mesh = |planet: &Planet| {
-        let mut tiles = Vec::new();
-        for face in Face::iter() {
-            for y in 0..2 {
-                for x in 0..2 {
-                    let coords = Coords::new(2, face, x, y).unwrap();
-                    let patch = Patch::new(&coords);
-                    let samples = planet.sample(&coords);
-                    let tris: Vec<_> = patch
-                        .triangles(planet.radius, 3, &samples)
-                        .map(|(_, triangle)| triangle)
-                        .collect();
-                    tiles.push((coords, tris));
-                }
-            }
-        }
-        tiles
-    };
-    let first_tiles = tile_mesh(&first);
-    let second_tiles = tile_mesh(&second);
     for (planet, pose, tiles) in [
-        (&first, Pose::IDENTITY, &first_tiles),
-        (&second, poses[1], &second_tiles),
+        (first, Pose::IDENTITY, first_tiles),
+        (second, pose, second_tiles),
     ] {
         for face in Face::iter() {
             for (x0, x1, y0, y1) in [
@@ -1930,17 +1929,26 @@ fn pair_region_bounds_enclose_every_triangle_in_variable_height_terrain() {
             }
         }
     }
+}
+
+fn verify_pair_region_distance(
+    first: &Planet,
+    second: &Planet,
+    poses: [Pose; 2],
+    first_tiles: &[TileTriangles],
+    second_tiles: &[TileTriangles],
+) -> Result<(), Unsupported> {
     let dispatcher = DefaultQueryDispatcher;
     for pose in poses {
-        for (at1, tris1) in &first_tiles {
-            let a = PatchBounds::new(&first, &Pose::IDENTITY, FaceRegion::from_coords(*at1));
-            for (at2, tris2) in &second_tiles {
-                let b = PatchBounds::new(&second, &pose, FaceRegion::from_coords(*at2));
+        for (at1, tris1) in first_tiles {
+            let a = PatchBounds::new(first, &Pose::IDENTITY, FaceRegion::from_coords(*at1));
+            for (at2, tris2) in second_tiles {
+                let b = PatchBounds::new(second, &pose, FaceRegion::from_coords(*at2));
                 let lower = PlanetPairRegion::new(a, b).lower;
                 let mut exact = f64::INFINITY;
                 for tri1 in tris1 {
                     for tri2 in tris2 {
-                        exact = exact.min(dispatcher.distance(&pose, tri1, tri2).unwrap().distance);
+                        exact = exact.min(dispatcher.distance(&pose, tri1, tri2)?.distance);
                     }
                 }
                 assert!(
@@ -1950,6 +1958,38 @@ fn pair_region_bounds_enclose_every_triangle_in_variable_height_terrain() {
             }
         }
     }
+    Ok(())
+}
+
+#[test]
+fn pair_region_bounds_enclose_every_triangle_in_variable_height_terrain() {
+    let first = Planet::new(
+        Arc::new(VaryingTerrain {
+            low: -9.0,
+            high: 4.0,
+        }),
+        1,
+        10.0,
+    )
+    .unwrap();
+    let second = Planet::new(
+        Arc::new(VaryingTerrain {
+            low: -6.0,
+            high: 5.0,
+        }),
+        1,
+        7.0,
+    )
+    .unwrap();
+    let poses = [
+        Pose::translation(17.5, 1.3, -2.0),
+        Pose::translation(9.0, 8.5, 0.2)
+            * Pose::from_rotation(Rotation::from_axis_angle(Vector::Y, 0.43)),
+    ];
+    let first_tiles = pair_tile_mesh(&first).unwrap();
+    let second_tiles = pair_tile_mesh(&second).unwrap();
+    verify_pair_region_support(&first, &second, poses[1], &first_tiles, &second_tiles);
+    verify_pair_region_distance(&first, &second, poses, &first_tiles, &second_tiles).unwrap();
 }
 
 #[test]
@@ -2096,10 +2136,9 @@ fn exhaustive_proximity_reference(
                     if let Some(candidate) = dispatcher
                         .contact(pos12, &triangle, other, prediction)
                         .unwrap()
+                        && contact.is_none_or(|previous| candidate.dist < previous.dist)
                     {
-                        if contact.is_none_or(|previous| candidate.dist < previous.dist) {
-                            contact = Some(candidate);
-                        }
+                        contact = Some(candidate);
                     }
                 }
             }
@@ -2733,7 +2772,10 @@ fn poisoned_collision_cache_discards_partial_mutation_before_reuse() {
         // Model an interrupted update of the lookup index, leaving the
         // resident LRU slot without its corresponding index entry.
         cache.index.clear();
-        panic!("intentional cache mutation failure");
+        panic!(
+            "intentional cache mutation failure after clearing {} entries",
+            cache.index.len()
+        );
     }));
     assert!(failure.is_err());
     assert!(planet.cache.is_poisoned());
@@ -2749,6 +2791,7 @@ fn poisoned_collision_cache_discards_partial_mutation_before_reuse() {
     assert_eq!(cache.index.len(), 1);
     assert_eq!(cache.index[&second], slot);
     assert!(!cache.index.contains_key(&first));
+    drop(cache);
 }
 
 #[test]
@@ -2846,7 +2889,7 @@ fn end_to_end() {
     for i in 0..10 {
         use std::f64;
         let rot =
-            Rotation::from_axis_angle(Vector::Z, (i as f64 / 1000.0) * f64::consts::PI * 1e-4);
+            Rotation::from_axis_angle(Vector::Z, (f64::from(i) / 1000.0) * f64::consts::PI * 1e-4);
         let pos = rot * Vector::new(0.0, PLANET_RADIUS + 0.1, 0.0);
         assert!(ball_contacts(&planet, pos, 1.0) > 0);
     }
@@ -3053,10 +3096,9 @@ fn nonlinear_cast_checks_rotational_arc_not_just_endpoints() {
                             true,
                         )
                         .unwrap()
+                        && reference.is_none_or(|old| hit.time_of_impact < old.time_of_impact)
                     {
-                        if reference.is_none_or(|old| hit.time_of_impact < old.time_of_impact) {
-                            reference = Some(hit);
-                        }
+                        reference = Some(hit);
                     }
                 }
             }
@@ -3307,13 +3349,11 @@ fn exhaustive_ray_hit(planet: &Planet, ray: &Ray, max_toi: f64) -> Option<RayInt
                     if let Some(hit) = triangle
                         .cast_local_ray_and_get_normal(ray, max_toi, true)
                         .or_else(|| cast_triangle_ray_near_edge(&triangle, ray, max_toi))
-                    {
-                        if closest
+                        && closest
                             .as_ref()
                             .is_none_or(|old| hit.time_of_impact < old.time_of_impact)
-                        {
-                            closest = Some(hit);
-                        }
+                    {
+                        closest = Some(hit);
                     }
                 }
             }
@@ -3362,18 +3402,22 @@ fn raycast_matches_full_mesh_for_crossings_and_grazing_cases() {
     let mut state = 0xdead_beef_cafe_f00d_u64;
     let mut next = || {
         state = state
-            .wrapping_mul(6364136223846793005)
-            .wrapping_add(1442695040888963407);
-        ((state >> 32) as u32) as f64 / f64::from(u32::MAX)
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        f64::from((state >> 32) as u32) / f64::from(u32::MAX)
     };
     let random_rays = (0..100).map(|_| {
         let origin = Vector::new(
-            next() * 40.0 - 20.0,
-            next() * 40.0 - 20.0,
-            next() * 40.0 - 20.0,
+            f64::mul_add(next(), 40.0, -20.0),
+            f64::mul_add(next(), 40.0, -20.0),
+            f64::mul_add(next(), 40.0, -20.0),
         );
-        let direction =
-            Vector::new(next() * 2.0 - 1.0, next() * 2.0 - 1.0, next() * 2.0 - 1.0).normalize();
+        let direction = Vector::new(
+            f64::mul_add(next(), 2.0, -1.0),
+            f64::mul_add(next(), 2.0, -1.0),
+            f64::mul_add(next(), 2.0, -1.0),
+        )
+        .normalize();
         Ray {
             origin,
             dir: direction,
@@ -3421,7 +3465,7 @@ fn raycast_matches_full_mesh_for_targeted_triangle_interiors() {
                 let patch = Patch::new(&coords);
                 for quad in patch.quads(3) {
                     for triangle in quad.displace(10.0, 3, &samples).triangles() {
-                        for weights in [[0.33, 0.33, 0.34], [0.000001, 0.499999, 0.5]] {
+                        for weights in [[0.33, 0.33, 0.34], [0.000_001, 0.499_999, 0.5]] {
                             let point = triangle.a * weights[0]
                                 + triangle.b * weights[1]
                                 + triangle.c * weights[2];
@@ -3533,14 +3577,22 @@ fn raycast_certified_quad_fast_path_only_applies_to_contained_segments() {
     };
     assert!(
         planet
-            .cast_ray_inside_one_quad(&crossing, 2.0 * RADIUS + 40.0, true)
+            .cast_ray_inside_one_quad(&crossing, 2.0f64.mul_add(RADIUS, 40.0), true)
             .is_none()
     );
     // Ray starting near a cube corner, for which the original walk
     // missed a known triangle, must still be handled globally.
     let seam = Ray {
-        origin: Vector::new(3678337.188936222, 3678238.6096734814, -3678337.1887390064),
-        dir: Vector::new(-0.5773554268532486, -0.577339953755108, 0.5773554268222935),
+        origin: Vector::new(
+            3_678_337.188_936_222,
+            3_678_238.609_673_481_4,
+            -3_678_337.188_739_006_4,
+        ),
+        dir: Vector::new(
+            -0.577_355_426_853_248_6,
+            -0.577_339_953_755_108,
+            0.577_355_426_822_293_5,
+        ),
     };
     let global_hit = planet
         .cast_local_ray_and_get_normal(&seam, 20.0, true)
@@ -3569,7 +3621,7 @@ fn raycast_hits_targeted_face_seams_on_planetary_radius() {
                         .displace(RADIUS, 17, &samples)
                         .triangles()
                     {
-                        for weights in [[0.3, 0.3, 0.4], [0.000001, 0.499999, 0.5]] {
+                        for weights in [[0.3, 0.3, 0.4], [0.000_001, 0.499_999, 0.5]] {
                             let point =
                                 tri.a * weights[0] + tri.b * weights[1] + tri.c * weights[2];
                             let direction = (tri.b - tri.a).cross(tri.c - tri.a).normalize();
@@ -3675,7 +3727,7 @@ fn ray_perp() {
     )
     .expect("valid test planet");
 
-    for &dir in [Vector::X, Vector::Y, -Vector::X, -Vector::Y].iter() {
+    for &dir in &[Vector::X, Vector::Y, -Vector::X, -Vector::Y] {
         let hit = planet.cast_local_ray_and_get_normal(
             &Ray {
                 origin: Vector::new(1.0, 1.0, PLANET_RADIUS + DISTANCE),
@@ -3730,7 +3782,7 @@ fn intersects_smoke() {
     assert!(
         !PlanetDispatcher
             .intersection_test(
-                &Pose::translation(PLANET_RADIUS + ball.radius * 2.0, 0.0, 0.0),
+                &Pose::translation(ball.radius.mul_add(2.0, PLANET_RADIUS), 0.0, 0.0),
                 &planet,
                 &ball,
             )

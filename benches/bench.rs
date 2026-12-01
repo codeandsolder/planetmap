@@ -8,13 +8,25 @@ use parry3d_f64::{
 
 #[cfg(feature = "parry")]
 use planetmap::parry::{FlatTerrain, Planet, PlanetDispatcher};
-use planetmap::*;
+use planetmap::{CacheManager, Chunk, cache::Config, cubemap};
 
 #[cfg(feature = "parry")]
 criterion_group!(benches, cache, face_coords, samples, collision);
 #[cfg(not(feature = "parry"))]
 criterion_group!(benches, cache, face_coords, samples);
 criterion_main!(benches);
+
+// Criterion's callbacks cannot return a Result. Fail the benchmark process
+// with the operation's error rather than measure a silently failed query.
+fn benchmark_result<T, E: std::fmt::Debug>(result: Result<T, E>, operation: &str) -> T {
+    match result {
+        Ok(value) => value,
+        Err(error) => {
+            eprintln!("{operation}: {error:?}");
+            std::process::exit(1);
+        }
+    }
+}
 
 fn face_coords(c: &mut Criterion) {
     c.bench_function("get vector coordinates on face", |b| {
@@ -26,7 +38,10 @@ fn face_coords(c: &mut Criterion) {
 }
 
 fn cache(c: &mut Criterion) {
-    let mut mgr = CacheManager::new(2048, Default::default()).expect("valid benchmark cache");
+    let mut mgr = benchmark_result(
+        CacheManager::new(2048, Config::default()),
+        "create benchmark cache",
+    );
     let mut transfers = Vec::with_capacity(2048);
     mgr.update(
         planetmap::cache::viewpoint_refinement(&[na::Point3::from(na::Vector3::z())]),
@@ -43,11 +58,14 @@ fn cache(c: &mut Criterion) {
                 &mut transfers,
                 None,
                 |_, _| {},
-            )
+            );
         });
     });
 
-    let mut mgr = CacheManager::new(2048, Default::default()).expect("valid benchmark cache");
+    let mut mgr = benchmark_result(
+        CacheManager::new(2048, Config::default()),
+        "create benchmark cache",
+    );
     mgr.update(
         planetmap::cache::viewpoint_refinement(&[na::Point3::from(na::Vector3::z())]),
         &mut transfers,
@@ -83,31 +101,54 @@ fn cache(c: &mut Criterion) {
 
 fn resolve_transfers(mgr: &mut CacheManager, transfers: &[Chunk]) {
     for &transfer in transfers {
-        let slot = mgr.allocate(transfer).unwrap();
-        mgr.release(slot).unwrap();
+        let slot = benchmark_result(
+            mgr.allocate(transfer).ok_or("no available slot"),
+            "allocate benchmark transfer",
+        );
+        benchmark_result(mgr.release(slot), "release benchmark transfer");
     }
 }
 
 #[cfg(feature = "parry")]
 fn collision(c: &mut Criterion) {
-    use std::sync::Arc;
+    let planet = benchmark_planet(32, PLANET_RADIUS);
+    collision_local(c, &planet);
+    collision_proximity(c, &planet);
+    collision_pair(c, &planet);
+    collision_raycast(c, &planet);
+}
 
-    const PLANET_RADIUS: f64 = 6371e3;
-    let ball = Ball { radius: 1.0 };
-    let planet = Planet::new(
-        Arc::new(FlatTerrain::new(2u32.pow(12), 17).expect("valid benchmark terrain")),
-        32,
-        PLANET_RADIUS,
+#[cfg(feature = "parry")]
+const PLANET_RADIUS: f64 = 6_371_000.0;
+
+#[cfg(feature = "parry")]
+fn benchmark_planet(capacity: u32, radius: f64) -> Planet {
+    let terrain = benchmark_result(
+        FlatTerrain::new(2u32.pow(12), 17),
+        "create benchmark terrain",
+    );
+    benchmark_result(
+        Planet::new(std::sync::Arc::new(terrain), capacity, radius),
+        "create benchmark planet",
     )
-    .expect("valid benchmark planet");
+}
+
+#[cfg(feature = "parry")]
+fn collision_local(c: &mut Criterion, planet: &Planet) {
+    let ball = Ball { radius: 1.0 };
 
     c.bench_function("intersect", |b| {
         b.iter(|| {
             assert!(
-                PlanetDispatcher
-                    .intersection_test(&Pose::translation(PLANET_RADIUS, 0.0, 0.0), &planet, &ball,)
-                    .unwrap()
-                    .intersecting
+                benchmark_result(
+                    PlanetDispatcher.intersection_test(
+                        &Pose::translation(PLANET_RADIUS, 0.0, 0.0),
+                        planet,
+                        &ball
+                    ),
+                    "intersection test"
+                )
+                .intersecting
             );
         });
     });
@@ -129,12 +170,7 @@ fn collision(c: &mut Criterion) {
 
     // Alternating opposite faces with a one-slot cache measures the cost
     // of sampling/building new collision chunks, not only warm traversal.
-    let churn = Planet::new(
-        Arc::new(FlatTerrain::new(2u32.pow(12), 17).expect("valid benchmark terrain")),
-        1,
-        PLANET_RADIUS,
-    )
-    .expect("valid benchmark planet");
+    let churn = benchmark_planet(1, PLANET_RADIUS);
     let churn_boxes = [
         parry3d_f64::bounding_volume::Aabb::from_half_extents(
             Vector::new(PLANET_RADIUS + 0.1, 1.0, 1.0),
@@ -159,100 +195,96 @@ fn collision(c: &mut Criterion) {
             std::hint::black_box(count)
         });
     });
+}
 
+#[cfg(feature = "parry")]
+fn collision_proximity(c: &mut Criterion, planet: &Planet) {
+    let ball = Ball { radius: 1.0 };
     // Shape-to-planet minimum-separation queries cover the full cubemap
     // hierarchy rather than only the collision AABB's current chunk.
     let proximity_pose = Pose::translation(PLANET_RADIUS + 2.5, 0.2, -0.4);
     c.bench_function("planet distance ball", |b| {
         b.iter(|| {
-            std::hint::black_box(
-                PlanetDispatcher
-                    .distance(&proximity_pose, &planet, &ball)
-                    .unwrap(),
-            )
+            std::hint::black_box(benchmark_result(
+                PlanetDispatcher.distance(&proximity_pose, planet, &ball),
+                "distance query",
+            ))
         });
     });
     c.bench_function("planet closest points ball", |b| {
         b.iter(|| {
-            std::hint::black_box(
-                PlanetDispatcher
-                    .closest_points(&proximity_pose, &planet, &ball, 10.0)
-                    .unwrap(),
-            )
+            std::hint::black_box(benchmark_result(
+                PlanetDispatcher.closest_points(&proximity_pose, planet, &ball, 10.0),
+                "closest_points query",
+            ))
         });
     });
     c.bench_function("planet contact ball", |b| {
         b.iter(|| {
-            std::hint::black_box(
-                PlanetDispatcher
-                    .contact(&proximity_pose, &planet, &ball, 3.0)
-                    .unwrap(),
-            )
+            std::hint::black_box(benchmark_result(
+                PlanetDispatcher.contact(&proximity_pose, planet, &ball, 3.0),
+                "contact query",
+            ))
         });
     });
+}
 
-    // Infinite supporting planes have no finite bounding sphere; the
-    // directional region hierarchy must prune globally without scanning
-    // every tile on the 4096x4096 cubemap face.
-    let halfspace = HalfSpace::new(Vector::X);
-    let plane_pose = Pose::translation(-PLANET_RADIUS - 2.5, 0.0, 0.0);
+#[cfg(feature = "parry")]
+fn collision_pair(c: &mut Criterion, planet: &Planet) {
     // Dual cubemap branch-and-bound over both independently streamed
     // planetary triangle meshes, without materializing either full mesh.
-    let moon = Planet::new(
-        Arc::new(FlatTerrain::new(2u32.pow(12), 17).expect("valid benchmark terrain")),
-        32,
-        500_000.0,
-    )
-    .expect("valid benchmark moon");
+    let moon = benchmark_planet(32, 500_000.0);
     let moon_pose = Pose::translation(PLANET_RADIUS + 500_000.0 + 2.5, 0.0, 0.0);
     c.bench_function("planet pair distance near axis", |b| {
         b.iter(|| {
-            std::hint::black_box(
-                PlanetDispatcher
-                    .distance(&moon_pose, &planet, &moon)
-                    .unwrap(),
-            )
+            std::hint::black_box(benchmark_result(
+                PlanetDispatcher.distance(&moon_pose, planet, &moon),
+                "distance query",
+            ))
         });
     });
     c.bench_function("planet pair closest points near axis", |b| {
         b.iter(|| {
-            std::hint::black_box(
-                PlanetDispatcher
-                    .closest_points(&moon_pose, &planet, &moon, 10.0)
-                    .unwrap(),
-            )
+            std::hint::black_box(benchmark_result(
+                PlanetDispatcher.closest_points(&moon_pose, planet, &moon, 10.0),
+                "closest_points query",
+            ))
         });
     });
     c.bench_function("planet pair contact near axis", |b| {
         b.iter(|| {
-            std::hint::black_box(
-                PlanetDispatcher
-                    .contact(&moon_pose, &planet, &moon, 3.0)
-                    .unwrap(),
-            )
+            std::hint::black_box(benchmark_result(
+                PlanetDispatcher.contact(&moon_pose, planet, &moon, 3.0),
+                "contact query",
+            ))
         });
     });
     let distant_moon_pose = Pose::translation(9_000_000.0, 0.0, 0.0);
     c.bench_function("planet pair distance far separated", |b| {
         b.iter(|| {
-            std::hint::black_box(
-                PlanetDispatcher
-                    .distance(&distant_moon_pose, &planet, &moon)
-                    .unwrap(),
-            )
+            std::hint::black_box(benchmark_result(
+                PlanetDispatcher.distance(&distant_moon_pose, planet, &moon),
+                "distance query",
+            ))
         });
     });
-
+    // Infinite supporting planes have no finite bounding sphere; the
+    // directional region hierarchy must prune globally without scanning
+    // every tile on the 4096x4096 cubemap face.
+    let halfspace = HalfSpace::new(Vector::X);
+    let plane_pose = Pose::translation(-PLANET_RADIUS - 2.5, 0.0, 0.0);
     c.bench_function("planet distance halfspace", |b| {
         b.iter(|| {
-            std::hint::black_box(
-                PlanetDispatcher
-                    .distance(&plane_pose, &planet, &halfspace)
-                    .unwrap(),
-            )
+            std::hint::black_box(benchmark_result(
+                PlanetDispatcher.distance(&plane_pose, planet, &halfspace),
+                "distance query",
+            ))
         });
     });
+}
 
+#[cfg(feature = "parry")]
+fn collision_raycast(c: &mut Criterion, planet: &Planet) {
     c.bench_function("short raycast", |b| {
         b.iter(|| {
             planet.cast_local_ray(
@@ -291,8 +323,16 @@ fn collision(c: &mut Criterion) {
     // The original origin-directed quad walk missed this existing triangle.
     c.bench_function("corner seam raycast", |b| {
         let ray = Ray {
-            origin: Vector::new(3678337.188936222, 3678238.6096734814, -3678337.1887390064),
-            dir: Vector::new(-0.5773554268532486, -0.577339953755108, 0.5773554268222935),
+            origin: Vector::new(
+                3_678_337.188_936_222,
+                3_678_238.609_673_481_4,
+                -3_678_337.188_739_006_4,
+            ),
+            dir: Vector::new(
+                -0.577_355_426_853_248_6,
+                -0.577_339_953_755_108,
+                0.577_355_426_822_293_5,
+            ),
         };
         b.iter(|| planet.cast_local_ray(&ray, 20.0, true));
     });
@@ -346,7 +386,11 @@ fn samples(c: &mut Criterion) {
     let mut group = c.benchmark_group("direction samples");
     let level = Level::new();
     for (face, side) in [(64u32, 17u32), (4096, 65), (1 << 31, 17), (u32::MAX, 129)] {
-        let coords = cubemap::Coords::new(face, cubemap::Face::Py, face / 2, face / 3).unwrap();
+        let coords = benchmark_result(
+            cubemap::Coords::new(face, cubemap::Face::Py, face / 2, face / 3)
+                .ok_or("invalid coordinates"),
+            "create sample coordinates",
+        );
         group.throughput(Throughput::Elements(u64::from(side).pow(2)));
         let id = format!("{face}/{side}");
         group.bench_function(BenchmarkId::new("scalar f32", &id), |b| {

@@ -312,9 +312,8 @@ mod tests {
                                             clippy::cast_precision_loss,
                                             reason = "lattice coordinates fit below 2^53"
                                         )]
-                                        let actual = (last[axis] - first[axis]) as f64
-                                            * sample.weight
-                                            + first[axis] as f64;
+                                        let actual = ((last[axis] - first[axis]) as f64)
+                                            .mul_add(sample.weight, first[axis] as f64);
                                         #[expect(
                                             clippy::cast_precision_loss,
                                             reason = "lattice coordinates fit below 2^53"

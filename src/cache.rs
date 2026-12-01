@@ -725,7 +725,7 @@ mod test {
         );
         assert_eq!(transfer.len(), 6);
         assert!(transfer.iter().all(|chunk| chunk.depth() == 0));
-        for chunk in transfer.drain(..) {
+        for &chunk in &transfer {
             let allocation = manager.allocate(chunk).unwrap();
             manager.release(allocation).unwrap();
         }
@@ -760,7 +760,7 @@ mod test {
             Some(&mut visited),
             |_, _| {},
         );
-        assert!(!transfer.is_empty());
+        assert_ne!(transfer, [] as [Chunk; 0]);
         assert!(transfer.iter().all(|chunk| visited.contains(chunk)));
         assert_eq!(visited.len(), visited.iter().collect::<HashSet<_>>().len());
         let pending = *transfer
@@ -905,6 +905,7 @@ mod test {
 
     #[test]
     fn neighborhood() {
+        use std::collections::HashMap;
         let mut mgr =
             Manager::new(2048, Config::default()).expect("valid test cache configuration");
         let viewpoint = na::Point3::from(na::Vector3::new(1.0, 1.0, 1.0).normalize());
@@ -939,7 +940,6 @@ mod test {
             |_, _| {},
         );
         assert_eq!(mgr.renderable().len(), 5);
-        use std::collections::HashMap;
         let neighbors = mgr
             .renderable()
             .iter()
@@ -961,6 +961,7 @@ mod test {
 
     #[test]
     fn incremental_transfer() {
+        const BATCH_SIZE: usize = 17;
         let mut mgr =
             Manager::new(2048, Config::default()).expect("valid test cache configuration");
         let viewpoint = na::Point3::from(na::Vector3::new(0.0, 1.0, 0.0));
@@ -972,7 +973,6 @@ mod test {
             |_, _| {},
         );
         let expected = transfers.len();
-        const BATCH_SIZE: usize = 17;
         let mut actual = 0;
         while !transfers.is_empty() {
             for &chunk in transfers.iter().take(BATCH_SIZE) {
@@ -1032,7 +1032,7 @@ mod test {
             |_, _| {},
         );
         let rendered = manager.renderable();
-        assert!(!rendered.is_empty());
+        assert_ne!(rendered, &[] as &[RenderableChunk]);
         let visible: HashSet<_> = rendered.iter().map(|entry| entry.chunk).collect();
         for RenderableChunk {
             chunk,
@@ -1082,10 +1082,10 @@ mod test {
                 |_, _| {},
             );
             for (idx, &chunk) in transfers.iter().enumerate() {
-                if chunk.depth() == 0 || idx % 3 == frame % 3 {
-                    if let Some(slot) = manager.allocate(chunk) {
-                        manager.release(slot).unwrap();
-                    }
+                if (chunk.depth() == 0 || idx % 3 == frame % 3)
+                    && let Some(slot) = manager.allocate(chunk)
+                {
+                    manager.release(slot).unwrap();
                 }
             }
             manager.update(
@@ -1133,12 +1133,12 @@ mod test {
         assert_eq!(visited.len(), needed);
         assert_eq!(transfers.len(), needed);
         assert!(visited.contains(&target));
-        for chunk in transfers.drain(..) {
+        for &chunk in &transfers {
             let allocation = manager.allocate(chunk).unwrap();
             manager.release(allocation).unwrap();
         }
         manager.update(refine, &mut transfers, Some(&mut visited), |_, _| {});
-        assert!(transfers.is_empty());
+        assert_eq!(transfers, [] as [Chunk; 0]);
         assert!(manager.renderable().iter().any(|tile| tile.chunk == target));
         assert_eq!(manager.renderable().len(), 6 + 3 * 5);
     }

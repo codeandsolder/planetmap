@@ -1273,7 +1273,7 @@ mod test {
     fn index_sanity() {
         const RES: u32 = 2048;
         assert_eq!(
-            index(RES, &na::Vector3::x_axis()) as u32,
+            u32::try_from(index(RES, &na::Vector3::x_axis())).unwrap(),
             (RES / 2) * (RES + 1)
         );
     }
@@ -1282,7 +1282,7 @@ mod test {
     fn iter() {
         for res in 0..8 {
             let map = CubeMap::new(res, 0).expect("small map dimensions must fit");
-            assert_eq!(map.iter().count() as u32, res * res * 6);
+            assert_eq!(u32::try_from(map.iter().count()).unwrap(), res * res * 6);
         }
     }
 
@@ -1444,9 +1444,7 @@ mod test {
         let initialized = Cell::new(0usize);
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             CubeMap::from_fn(2, |_| {
-                if initialized.get() == 3 {
-                    panic!("intentional initializer panic");
-                }
+                assert_ne!(initialized.get(), 3, "intentional initializer panic");
                 initialized.set(initialized.get() + 1);
                 Tracked(Rc::clone(&counter))
             })
@@ -1735,9 +1733,10 @@ mod test {
                 let (actual, local) = Face::coords(&direction).unwrap();
                 assert_eq!(actual, face);
                 let reference = |x: f64| {
-                    0.745_558_715_593 * x
-                        + 0.130_546_850_193 * x.powi(3)
-                        + 0.123_894_434_214 * x.powi(5)
+                    0.123_894_434_214_f64.mul_add(
+                        x.powi(5),
+                        0.130_546_850_193_f64.mul_add(x.powi(3), 0.745_558_715_593 * x),
+                    )
                 };
                 assert!((reference(local.x) - 0.25).abs() <= 8.0 * f64::EPSILON);
                 assert!((reference(local.y) - 0.5).abs() <= 8.0 * f64::EPSILON);
@@ -1825,7 +1824,7 @@ mod test {
         );
         let corners = COORDS
             .samples(2)
-            .map(|x| x.into_inner())
+            .map(na::Unit::into_inner)
             .collect::<Vec<_>>();
         let corner = na::Unit::new_normalize(na::Vector3::new(1.0, 1.0, 1.0));
         assert_abs_diff_eq!(
@@ -1972,8 +1971,8 @@ mod test {
 
     #[test]
     fn warp_roundtrip() {
-        for i in -100..100 {
-            let x = i as f32 / 100.0;
+        for i in -100_i16..100 {
+            let x = f32::from(i) / 100.0;
             assert_abs_diff_eq!(x, unwarp(warp(x)));
         }
     }
@@ -1981,9 +1980,9 @@ mod test {
     #[test]
     fn direction_roundtrip() {
         for face in Face::iter() {
-            for y in -10..10 {
-                for x in -10..10 {
-                    let p = na::Point2::new(x as f32 / 11.0, y as f32 / 11.0);
+            for y in -10_i16..10 {
+                for x in -10_i16..10 {
+                    let p = na::Point2::new(f32::from(x) / 11.0, f32::from(y) / 11.0);
                     let v = face.direction(&p);
                     let (actual_face, actual_p) = Face::coords(&v).unwrap();
                     assert_eq!(face, actual_face);
