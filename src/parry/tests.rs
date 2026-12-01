@@ -2768,14 +2768,15 @@ fn poisoned_collision_cache_discards_partial_mutation_before_reuse() {
     let second = Coords::root(Face::Ny);
     let (_, original) = planet.cached_chunk(&first);
     let failure = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        #[expect(
+            clippy::significant_drop_tightening,
+            reason = "The guard must remain held during the deliberate unwind to poison the mutex."
+        )]
         let mut cache = planet.cache.lock().unwrap();
         // Model an interrupted update of the lookup index, leaving the
         // resident LRU slot without its corresponding index entry.
         cache.index.clear();
-        panic!(
-            "intentional cache mutation failure after clearing {} entries",
-            cache.index.len()
-        );
+        panic!("intentional cache mutation failure");
     }));
     assert!(failure.is_err());
     assert!(planet.cache.is_poisoned());
