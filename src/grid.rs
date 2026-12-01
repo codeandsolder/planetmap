@@ -48,6 +48,12 @@ impl PatchGrid {
         }
     }
 
+    /// Number of cells along an edge.
+    #[must_use = "Use the grid dimensions to address samples"]
+    pub const fn cells(self) -> u16 {
+        self.cells
+    }
+
     /// Number of samples in the closed square grid.
     #[must_use = "Use the sample count to size patch buffers"]
     pub const fn points(self) -> usize {
@@ -65,6 +71,10 @@ impl PatchGrid {
         if row > self.cells || col > self.cells {
             return None;
         }
+        Some(self.key_at(chunk, row, col))
+    }
+
+    fn key_at(self, chunk: Chunk, row: u16, col: u16) -> GridKey {
         let cells = i64::from(self.cells);
         let extent = cells << Chunk::MAX_DEPTH;
         let shift = Chunk::MAX_DEPTH - chunk.depth();
@@ -74,12 +84,24 @@ impl PatchGrid {
                 - i64::from(chunk.resolution()) * cells)
                 << shift
         };
-        Some(GridKey {
+        GridKey {
             xyz: coords
                 .face()
                 .orient([axis(coords.x(), col), axis(coords.y(), row), extent]),
             cells: self.cells,
-        })
+        }
+    }
+
+    /// All boundary vertices in deterministic row-major order, without
+    /// evaluating interior points or counting corners twice.
+    #[must_use = "Consume the boundary identities for coincident samples"]
+    pub fn boundary(self, chunk: Chunk) -> impl Iterator<Item = (usize, GridKey)> {
+        let cells = self.cells;
+        (0..=cells)
+            .map(|col| (0, col))
+            .chain((1..cells).flat_map(move |row| [(row, 0), (row, cells)]))
+            .chain((0..=cells).map(move |col| (cells, col)))
+            .map(move |(row, col)| (self.vertex(row, col), self.key_at(chunk, row, col)))
     }
 
     /// Map an entire fine edge to the piecewise-linear edge of its visible
