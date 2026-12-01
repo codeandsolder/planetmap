@@ -473,16 +473,23 @@ impl Face {
     /// Transform from face space (facing +Z) to sphere space (facing the named axis).
     #[must_use = "Use the returned rotation to transform between coordinate spaces"]
     pub fn basis<N: RealField>(self) -> na::Rotation3<N> {
-        use self::Face::{Nx, Ny, Nz, Px, Py, Pz};
-        let (x, y, z) = match self {
-            Px => (na::Vector3::z(), -na::Vector3::y(), na::Vector3::x()),
-            Nx => (-na::Vector3::z(), -na::Vector3::y(), -na::Vector3::x()),
-            Py => (na::Vector3::x(), -na::Vector3::z(), na::Vector3::y()),
-            Ny => (na::Vector3::x(), na::Vector3::z(), -na::Vector3::y()),
-            Pz => (na::Vector3::x(), na::Vector3::y(), na::Vector3::z()),
-            Nz => (-na::Vector3::x(), na::Vector3::y(), -na::Vector3::z()),
-        };
+        let x = na::Vector3::from(self.orient([N::one(), N::zero(), N::zero()]));
+        let y = na::Vector3::from(self.orient([N::zero(), N::one(), N::zero()]));
+        let z = na::Vector3::from(self.orient([N::zero(), N::zero(), N::one()]));
         na::Rotation3::from_basis_unchecked(&(x, y, z).into())
+    }
+
+    /// The signed permutation underlying the face basis, without any
+    /// floating-point arithmetic. Shared by exact lattice addresses.
+    pub(crate) fn orient<T: Neg<Output = T>>(self, [x, y, z]: [T; 3]) -> [T; 3] {
+        match self {
+            Self::Px => [z, -y, x],
+            Self::Nx => [-z, -y, -x],
+            Self::Py => [x, z, -y],
+            Self::Ny => [x, -z, y],
+            Self::Pz => [x, y, z],
+            Self::Nz => [-x, y, -z],
+        }
     }
 
     /// Iterator over all `Face`s

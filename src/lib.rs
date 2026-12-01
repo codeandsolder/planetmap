@@ -4,6 +4,8 @@ pub use cubemap::CubeMap;
 pub mod chunk;
 pub use chunk::Chunk;
 
+pub mod grid;
+
 pub mod cache;
 pub use cache::Manager as CacheManager;
 
