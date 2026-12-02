@@ -2762,16 +2762,16 @@ fn terrain_sample_panic_does_not_invalidate_existing_cache_entry() {
 }
 
 #[test]
+#[expect(
+    clippy::significant_drop_tightening,
+    reason = "The mutex guard must remain held during the deliberate unwind to poison the cache."
+)]
 fn poisoned_collision_cache_discards_partial_mutation_before_reuse() {
     let planet = Planet::new(Arc::new(FlatTerrain::new(1, 2).unwrap()), 1, 10.0).unwrap();
     let first = Coords::root(Face::Px);
     let second = Coords::root(Face::Ny);
     let (_, original) = planet.cached_chunk(&first);
     let failure = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        #[expect(
-            clippy::significant_drop_tightening,
-            reason = "The guard must remain held during the deliberate unwind to poison the mutex."
-        )]
         let mut cache = planet.cache.lock().unwrap();
         // Model an interrupted update of the lookup index, leaving the
         // resident LRU slot without its corresponding index entry.
