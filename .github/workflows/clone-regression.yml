@@ -15,13 +15,13 @@ permissions:
 
 jobs:
   duplicates:
-    uses: codeandsolder/ci-workflows/.github/workflows/clone-regression.yml@682b0ab4e7bdf809a45c5d1e9cf03999acd7c443 # main
+    uses: codeandsolder/ci-workflows/.github/workflows/clone-regression.yml@586f43b1329035dd8d4e27d2022812a06df52682 # main
 
   merge-gate:
     name: Planetmap duplication merge gate
     needs: [duplicates]
     if: ${{ always() }}
-    uses: codeandsolder/ci-workflows/.github/workflows/merge-gate.yml@682b0ab4e7bdf809a45c5d1e9cf03999acd7c443 # main
+    uses: codeandsolder/ci-workflows/.github/workflows/merge-gate.yml@586f43b1329035dd8d4e27d2022812a06df52682 # main
     with:
       needs-json: ${{ toJSON(needs) }}
       expected-results: |
