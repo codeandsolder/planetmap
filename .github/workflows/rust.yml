@@ -24,17 +24,15 @@ jobs:
     name: Rust pinned nightly all-feature tests
     uses: codeandsolder/ci-workflows/.github/workflows/rust-sccache.yml@586f43b1329035dd8d4e27d2022812a06df52682 # main
     with:
-      rust-toolchain: "nightly-2026-11-19"
-      command: cargo +nightly-2026-11-19 test --locked --workspace --all-targets --all-features
+      command: cargo test --locked --workspace --all-targets --all-features
 
   miri:
     name: Cubemap allocation and borrowing under Miri
     uses: codeandsolder/ci-workflows/.github/workflows/rust-sccache.yml@586f43b1329035dd8d4e27d2022812a06df52682 # main
     with:
-      rust-toolchain: "nightly-2026-11-19"
       rust-components: "miri rust-src"
       rustflags: ""
-      command: cargo +nightly-2026-11-19 miri test --locked --lib --no-default-features cubemap::test::memory_
+      command: cargo miri test --locked --lib --no-default-features cubemap::test::memory_
 
   merge-gate:
     name: Planetmap Rust merge gate
