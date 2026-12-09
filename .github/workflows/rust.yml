@@ -16,19 +16,19 @@ concurrency:
 jobs:
   strict-rust:
     name: Strict Rust and source policy
-    uses: codeandsolder/rust-skills2/.github/workflows/strict-rust.yml@e9b1e0c9a4ec0009f1d2281d7f24ce687e681b82 # main
+    uses: codeandsolder/rust-skills2/.github/workflows/strict-rust.yml@4e184cbee9999082e42e4d1ac41b5ce56d089b3f # main
     with:
       cargo-args: --locked --workspace --all-targets --all-features
 
   tests:
     name: Rust pinned nightly all-feature tests
-    uses: codeandsolder/ci-workflows/.github/workflows/rust-sccache.yml@586f43b1329035dd8d4e27d2022812a06df52682 # main
+    uses: codeandsolder/ci-workflows/.github/workflows/rust-sccache.yml@4e8aee7cc0df178e8cfc4ee81d75b12c17665687 # main
     with:
       command: cargo test --locked --workspace --all-targets --all-features
 
   miri:
     name: Cubemap allocation and borrowing under Miri
-    uses: codeandsolder/ci-workflows/.github/workflows/rust-sccache.yml@586f43b1329035dd8d4e27d2022812a06df52682 # main
+    uses: codeandsolder/ci-workflows/.github/workflows/rust-sccache.yml@4e8aee7cc0df178e8cfc4ee81d75b12c17665687 # main
     with:
       rust-components: "miri rust-src"
       rustflags: ""
@@ -38,7 +38,7 @@ jobs:
     name: Planetmap Rust merge gate
     needs: [strict-rust, tests, miri]
     if: ${{ always() }}
-    uses: codeandsolder/ci-workflows/.github/workflows/merge-gate.yml@586f43b1329035dd8d4e27d2022812a06df52682 # main
+    uses: codeandsolder/ci-workflows/.github/workflows/merge-gate.yml@4e8aee7cc0df178e8cfc4ee81d75b12c17665687 # main
     with:
       needs-json: ${{ toJSON(needs) }}
       expected-results: |
