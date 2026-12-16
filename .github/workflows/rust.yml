@@ -22,13 +22,13 @@ jobs:
 
   tests:
     name: Rust pinned nightly all-feature tests
-    uses: codeandsolder/ci-workflows/.github/workflows/rust-sccache.yml@e43ace0078ab9b9d44fa6f32ccb84f00dbbac1c9 # ci-release
+    uses: codeandsolder/ci-workflows/.github/workflows/rust-sccache.yml@96a24d7272475510999dfc77aa0da37b080f2ba9 # ci-release
     with:
       command: cargo test --locked --workspace --all-targets --all-features
 
   miri:
     name: Cubemap allocation and borrowing under Miri
-    uses: codeandsolder/ci-workflows/.github/workflows/rust-sccache.yml@e43ace0078ab9b9d44fa6f32ccb84f00dbbac1c9 # ci-release
+    uses: codeandsolder/ci-workflows/.github/workflows/rust-sccache.yml@96a24d7272475510999dfc77aa0da37b080f2ba9 # ci-release
     with:
       rust-components: "miri rust-src"
       rustflags: ""
@@ -38,7 +38,7 @@ jobs:
     name: Planetmap Rust merge gate
     needs: [strict-rust, tests, miri]
     if: ${{ always() }}
-    uses: codeandsolder/ci-workflows/.github/workflows/merge-gate.yml@e43ace0078ab9b9d44fa6f32ccb84f00dbbac1c9 # ci-release
+    uses: codeandsolder/ci-workflows/.github/workflows/merge-gate.yml@96a24d7272475510999dfc77aa0da37b080f2ba9 # ci-release
     with:
       needs-json: ${{ toJSON(needs) }}
       expected-results: |
